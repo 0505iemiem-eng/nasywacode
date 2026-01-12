@@ -1,0 +1,130 @@
+#include <ESP32Servo.h>
+#include <WiFi.h>
+#include <WiFiClientSecure.h>
+
+// ===== PIN (TETAP) =====
+#define TRIG_PIN 5
+#define ECHO_PIN 18
+#define SERVO_PIN 23
+#define IR_PIN 19   // sensor infra red
+
+// ===== WIFI =====
+const char* ssid = "ok";
+const char* password = "rrrrrrrr";
+
+// ===== TELEGRAM =====
+const char* botToken = "8285058545:AAHYUMVbY21dA51Yro5Lxr7cwuNIdoRD_9Y";
+const char* chatID   = "850764225";
+
+WiFiClientSecure client;
+Servo servoSampah;
+
+// ===== VARIABEL =====
+long duration;
+int distance;
+
+int jarakBuka = 15;   // cm
+
+// ===== SERVO 360 =====
+int servoBuka  = 180; // putar buka
+int servoTutup = 0;   // putar tutup
+int servoStop  = 94;  // TITIK STOP (PENTING)
+
+bool sudahBuka  = false;
+bool sudahKirim = false;
+
+void setup() {
+  Serial.begin(9600);
+
+  pinMode(TRIG_PIN, OUTPUT);
+  pinMode(ECHO_PIN, INPUT);
+  pinMode(IR_PIN, INPUT);
+
+  // ===== SERVO 360 =====
+  servoSampah.setPeriodHertz(50);
+  servoSampah.attach(SERVO_PIN, 500, 2400);
+  servoSampah.write(servoStop);   // pastikan DIAM saat start
+
+  Serial.println("Ultrasonic + Servo 360 + Telegram");
+
+  // ===== WIFI =====
+  WiFi.begin(ssid, password);
+  Serial.print("Menghubungkan WiFi");
+  while (WiFi.status() != WL_CONNECTED) {
+    delay(500);
+    Serial.print(".");
+  }
+  Serial.println("\nWiFi terhubung");
+
+  client.setInsecure(); // WAJIB untuk Telegram
+}
+
+void loop() {
+  // ===== ULTRASONIC =====
+  digitalWrite(TRIG_PIN, LOW);
+  delayMicroseconds(2);
+  digitalWrite(TRIG_PIN, HIGH);
+  delayMicroseconds(10);
+  digitalWrite(TRIG_PIN, LOW);
+
+  duration = pulseIn(ECHO_PIN, HIGH, 30000);
+  distance = duration * 0.034 / 2;
+
+  Serial.print("Jarak: ");
+  Serial.print(distance);
+  Serial.println(" cm");
+
+  // ===== LOGIKA BUKA - TUTUP (360 SERVO) =====
+  if (distance > 0 && distance <= jarakBuka && !sudahBuka) {
+    servoSampah.write(servoBuka);   // buka
+    delay(700);                     // waktu buka (atur mekanik)
+    servoSampah.write(servoStop);   // STOP TOTAL
+    sudahBuka = true;
+  }
+
+  if (distance > jarakBuka && sudahBuka) {
+    servoSampah.write(servoTutup);  // tutup
+    delay(700);                     // waktu tutup
+    servoSampah.write(servoStop);   // STOP TOTAL
+    sudahBuka = false;
+  }
+
+  // ===== IR + TELEGRAM =====
+  int irState = digitalRead(IR_PIN);
+
+  if (irState == LOW && !sudahKirim) {
+    kirimTelegram("⚠️ TEMPAT SAMPAH SUDAH PENUH!");
+    sudahKirim = true;
+  }
+
+  if (irState == HIGH) {
+    sudahKirim = false;
+  }
+
+  delay(200);
+}
+
+// ===== FUNGSI TELEGRAM =====
+void kirimTelegram(String pesan) {
+  if (WiFi.status() != WL_CONNECTED) {
+    Serial.println("WiFi terputus");
+    return;
+  }
+
+  if (!client.connect("api.telegram.org", 443)) {
+    Serial.println("Gagal koneksi Telegram");
+    return;
+  }
+
+  String url = "/bot" + String(botToken) +
+               "/sendMessage?chat_id=" + chatID +
+               "&text=" + pesan;
+
+  client.print(
+    "GET " + url + " HTTP/1.1\r\n"
+    "Host: api.telegram.org\r\n"
+    "Connection: close\r\n\r\n"
+  );
+
+  Serial.println("Pesan Telegram terkirim");
+}
